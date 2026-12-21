@@ -1,3 +1,10 @@
+> [!TIP]
+> ## Launch it by typing in your terminal:
+> ```bash
+> all-sessions
+> ```
+> Then pick a session and its agent: Claude Code, Codex or OpenCode. See [Launch it in your terminal of choice](#launch-it-in-your-terminal-of-choice) to open it straight from Terminal, iTerm2, Tabby and others.
+
 ```
 ╭──────────────────────────────────────────╮
 │                                          │
