@@ -1,0 +1,2 @@
+# Standard library only: no third-party Python packages.
+# The visual browser (bin/all-sessions) also needs fzf: https://github.com/junegunn/fzf

@@ -1,0 +1,8 @@
+{
+  "name": "all-sessions-atlas",
+  "version": "0.1.0",
+  "description": "All Sessions Atlas: one alphabetical list of every Claude Code, Codex and OpenCode session on this machine, across all projects.",
+  "author": {
+    "name": "maxhayim"
+  }
+}

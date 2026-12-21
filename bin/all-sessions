@@ -1,0 +1,596 @@
+#!/usr/bin/env bash
+# all-sessions — one visual, fuzzy-searchable list of every coding-agent
+# session on this machine: Claude Code, Codex and OpenCode. Picking a
+# session shows an Open/Rename/Delete/Back menu with its info and a
+# conversation preview; Open resumes it in its own agent and folder.
+#
+# Requires fzf (brew install fzf) and python3.
+#
+# Run it straight from your terminal, not as a slash command inside an
+# agent: resuming a session replaces this process with the agent's own.
+#
+# When tmux is installed it runs inside its own tmux server: the list stays
+# in the first tab, every session you open or hand off gets a tab of its
+# own, and F1 (or a click on a tab) switches between them. Without tmux,
+# or with --no-workspace, opening a session replaces the list instead.
+
+set -euo pipefail
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -h "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  SOURCE="$(readlink "$SOURCE")"
+  [[ "$SOURCE" != /* ]] && SOURCE="$DIR/$SOURCE"
+done
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+ATLAS="$SCRIPT_DIR/../plugins/all-sessions-atlas/scripts/all_sessions.py"
+SELF="$SCRIPT_DIR/$(basename "$SOURCE")"
+TMUX_CONF="$SCRIPT_DIR/../share/atlas-tmux.conf"
+TMUX_SOCKET="${ATLAS_TMUX_SOCKET:-atlas}"
+
+# --- Launching an agent ---------------------------------------------------
+# Internal: `all-sessions --run AGENT CWD SID PROMPT_FILE NAME`, with empty
+# strings for parts that don't apply. Used directly and as the command of
+# each workspace tab. A prompt file is read once and deleted.
+run_agent() {
+  local agent="$1" cwd="$2" sid="$3" prompt_file="$4" name="$5" prompt=""
+  if [ -n "$prompt_file" ] && [ -f "$prompt_file" ]; then
+    prompt=$(cat -- "$prompt_file")
+    rm -f -- "$prompt_file"
+  fi
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then cd "$cwd"; fi
+  case "$agent" in
+    claude)
+      if [ -n "$sid" ]; then exec claude --resume "$sid"
+      elif [ -n "$prompt" ]; then exec claude "$prompt"
+      elif [ -n "$name" ]; then exec claude "/rename $name"
+      else exec claude; fi ;;
+    codex)
+      if [ -n "$sid" ]; then exec codex resume "$sid"
+      elif [ -n "$prompt" ]; then exec codex "$prompt"
+      else exec codex; fi ;;
+    opencode)
+      if [ -n "$sid" ]; then exec opencode --session "$sid"
+      elif [ -n "$prompt" ]; then exec opencode --prompt "$prompt"
+      else exec opencode; fi ;;
+    *) echo "Unknown agent: $agent" >&2; exit 2 ;;
+  esac
+}
+
+if [ "${1:-}" = "--run" ]; then
+  [ "$#" -eq 6 ] || { echo "usage: all-sessions --run AGENT CWD SID PROMPT_FILE NAME" >&2; exit 2; }
+  run_agent "$2" "$3" "$4" "$5" "$6"
+fi
+
+IN_WORKSPACE=0
+if [ -n "${TMUX:-}" ] && [ "${ATLAS_WORKSPACE:-}" = "1" ]; then IN_WORKSPACE=1; fi
+
+# If the list reads a non-default Codex store, point Codex's own commands
+# (resume, delete) at the same one.
+if [ -n "${ATLAS_CODEX_DIR:-}" ]; then export CODEX_HOME="$ATLAS_CODEX_DIR"; fi
+
+COMPACT_COLS_THRESHOLD=90
+COMPACT_LINES_THRESHOLD=25
+COMPACT=""
+AGENT_FILTER=""
+WORKSPACE=""
+PASSTHROUGH=()
+
+usage() {
+  cat <<'EOF'
+Usage: all-sessions [--agent=NAME] [--compact|--no-compact] [--no-workspace]
+
+Sessions open as tabs in one window (needs tmux): F1 or a click on a tab
+switches between them and the list. Esc leaves with the tabs still
+running; run all-sessions again to come back.
+
+  --agent=NAME   Start filtered to one agent: claude, codex or opencode,
+                 or to "live": sessions running now (needs cctop)
+  --no-workspace Don't use tabs: opening a session replaces the list
+  --compact      Force the compact, narrow-terminal layout
+  --no-compact   Force the normal, full-size layout
+  --version      Show the version and exit
+  -h, --help     Show this help and exit
+
+Inside the list, pick "Filter" to cycle through agents and "Toggle Sort"
+to switch between A-Z and most recent first. Pick a session, then
+"Continue in…" to carry its recent conversation over to another agent. With no layout flag the
+layout follows the terminal size; ALL_SESSIONS_COMPACT=1 (or =0) sets it
+for every run.
+EOF
+}
+
+for arg in "$@"; do
+  case "$arg" in
+    --compact) COMPACT=1; PASSTHROUGH+=("$arg") ;;
+    --no-compact) COMPACT=0; PASSTHROUGH+=("$arg") ;;
+    --agent=*) AGENT_FILTER="${arg#--agent=}"; PASSTHROUGH+=("$arg") ;;
+    -w|--workspace) WORKSPACE=1 ;;   # the default; kept so old habits work
+    --no-workspace) WORKSPACE=0 ;;
+    --version) python3 "$ATLAS" --version; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
+    *) echo "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+case "$AGENT_FILTER" in
+  ""|claude|codex|opencode|live) ;;
+  *) echo "Unknown agent: $AGENT_FILTER (use claude, codex or opencode)" >&2; exit 2 ;;
+esac
+
+# `tput` inside $(...) queries a pipe, not the terminal; `stty size
+# </dev/tty` reads the real controlling terminal instead.
+terminal_size() {
+  TERM_COLS=""
+  TERM_LINES=""
+  if [ -n "${COLUMNS:-}" ] && [ -n "${LINES:-}" ]; then
+    TERM_COLS="$COLUMNS"
+    TERM_LINES="$LINES"
+  else
+    local size
+    if size=$(exec 2>/dev/null; stty size </dev/tty); then
+      TERM_LINES="${size%% *}"
+      TERM_COLS="${size##* }"
+    fi
+  fi
+  TERM_COLS="${TERM_COLS:-80}"
+  TERM_LINES="${TERM_LINES:-24}"
+}
+
+detect_compact() {
+  [ -n "$COMPACT" ] && return
+  if [ -n "${ALL_SESSIONS_COMPACT:-}" ]; then
+    COMPACT="$ALL_SESSIONS_COMPACT"
+    return
+  fi
+  terminal_size
+  if [ "$TERM_COLS" -lt "$COMPACT_COLS_THRESHOLD" ] || [ "$TERM_LINES" -lt "$COMPACT_LINES_THRESHOLD" ]; then
+    COMPACT=1
+  else
+    COMPACT=0
+  fi
+}
+
+agent_label() {
+  case "$1" in
+    claude) echo "Claude Code" ;;
+    codex) echo "Codex" ;;
+    opencode) echo "OpenCode" ;;
+    live) echo "Running now" ;;
+    *) echo "$1" ;;
+  esac
+}
+
+# Tabs are the default whenever tmux is available.
+if [ -z "$WORKSPACE" ]; then
+  if command -v tmux >/dev/null 2>&1; then WORKSPACE=1; else WORKSPACE=0; fi
+fi
+
+# Test seam: report detection results and exit before fzf starts.
+if [ -n "${ALL_SESSIONS_DIAGNOSTIC:-}" ]; then
+  detect_compact
+  terminal_size
+  installed=""
+  for cli in claude codex opencode; do
+    command -v "$cli" >/dev/null 2>&1 && installed="$installed${installed:+,}$cli"
+  done
+  echo "COMPACT=$COMPACT COLS=$TERM_COLS LINES=$TERM_LINES FILTER=${AGENT_FILTER:-all} INSTALLED=${installed:-none} WORKSPACE=$WORKSPACE IN_WORKSPACE=$IN_WORKSPACE"
+  exit 0
+fi
+
+start_workspace() {
+  if ! command -v tmux >/dev/null 2>&1; then
+    echo "Workspace mode needs tmux: brew install tmux (or sudo apt-get install tmux)." >&2
+    exit 1
+  fi
+  # Its own server, so the settings and F1 key stay out of your other tmux
+  # sessions. -A rejoins a workspace that is already running.
+  exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -A -s atlas -n Atlas \
+    -e ATLAS_WORKSPACE=1 "$(printf '%q ' "$SELF" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}")"
+}
+if [ "$WORKSPACE" = "1" ] && [ "$IN_WORKSPACE" = "0" ]; then start_workspace; fi
+
+if ! command -v fzf >/dev/null 2>&1; then
+  echo "fzf is required. Install it with 'brew install fzf' or 'sudo apt-get install fzf'," >&2
+  echo "or see https://github.com/junegunn/fzf#installation" >&2
+  exit 1
+fi
+
+detect_compact
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+  ACCENT=$'\033[38;2;154;165;177m'
+  BOLD=$'\033[1m'
+  RESET=$'\033[0m'
+else
+  ACCENT="" BOLD="" RESET=""
+fi
+HEX="#9aa5b1"
+
+LOGO="╭──────────────────────────────────────────╮
+│                                          │
+│    ▄▀█ █▀ ▄▀█                            │
+│    █▀█ ▄█ █▀█   All Sessions Atlas       │
+│                                          │
+╰──────────────────────────────────────────╯"
+if [ "$COMPACT" = "1" ]; then
+  HEADER_TEXT="${ACCENT}${BOLD}All Sessions Atlas${RESET}"
+else
+  HEADER_TEXT="${ACCENT}${LOGO}${RESET}"
+fi
+
+COLORS="pointer:$HEX,prompt:$HEX,marker:$HEX,hl:$HEX,hl+:$HEX,fg+:#ffffff:bold,input-border:$HEX,input-label:$HEX:bold,list-border:$HEX,list-label:$HEX:bold,header:$HEX,header-border:$HEX,header-label:$HEX:bold,footer:$HEX,footer-border:$HEX,border:$HEX,info:$HEX,separator:$HEX,scrollbar:$HEX,spinner:$HEX"
+
+# As in Claude Code Sessions Viewer: no execute()/reload() binds (they did
+# nothing in some terminals). Every step is a fresh fzf call that ends in
+# a plain accept, and this script decides what happens next.
+if [ "$COMPACT" = "1" ]; then
+  FZF_BOX=(--height=100% --margin=0 --padding=0 --layout=reverse --info=inline
+    --input-border=rounded --input-label=" Search " --input-label-pos=3
+    --list-border=rounded --list-label-pos=3
+    --prompt="> " --pointer=">" --bind="double-click:accept" --color="$COLORS")
+else
+  # shellcheck disable=SC2054  # the commas are fzf syntax
+  FZF_BOX=(--height=85% --margin=2%,4% --padding=1 --layout=reverse --info=inline
+    --input-border=rounded --input-label=" 🔍 Search " --input-label-pos=3
+    --list-border=rounded --list-label-pos=3
+    --prompt="❯ " --ghost="Type to search" --pointer="▶"
+    --bind="double-click:accept" --footer-border=rounded --color="$COLORS")
+fi
+
+pick() {
+  # pick "<label>" choice... — a small menu; prints the choice or nothing.
+  local label="$1"; shift
+  printf '%s\n' "$@" | fzf --layout=reverse --list-border=rounded --list-label=" $label " \
+    --footer="enter/double-click: select · esc: back" --prompt="❯ " --pointer="▶" \
+    --bind="double-click:accept" --color="$COLORS" || true
+}
+
+pause() { read -r -p "Press enter to continue..." _ || true; }
+
+installed_agents() {
+  local cli
+  for cli in claude codex opencode; do
+    command -v "$cli" >/dev/null 2>&1 && echo "$cli"
+  done
+  return 0
+}
+
+agent_hex() {
+  # Each agent's colour, as used in the list; also colours its tab.
+  case "$1" in
+    claude) echo "#d97757" ;;
+    codex) echo "#10a37f" ;;
+    opencode) echo "#6e8cff" ;;
+    *) echo "#9aa5b1" ;;
+  esac
+}
+
+short_label() {
+  case "$1" in claude) echo "Claude" ;; *) agent_label "$1" ;; esac
+}
+
+tab_title() {
+  # tab_title AGENT TEXT: "Claude: fix login…", short enough for a tab bar.
+  local t
+  t="$(short_label "$1"): $2"
+  [ "${#t}" -gt 30 ] && t="${t:0:29}…"
+  printf '%s' "$t"
+}
+
+tab_for_session() {
+  # Prints the workspace tab already showing SID, if any.
+  tmux list-windows -F '#{window_id} #{@atlas_sid}' 2>/dev/null | awk -v s="$1" '$2 == s { print $1; exit }'
+}
+
+launch() {
+  # launch TITLE AGENT CWD SID PROMPT_FILE NAME
+  local title="$1" agent="$2" cwd="$3" sid="$4" prompt_file="$5" name="$6" tab
+  if ! command -v "$agent" >/dev/null 2>&1; then
+    echo "$(agent_label "$agent") is not installed here." >&2
+    rm -f -- "${prompt_file:-/nonexistent}"
+    pause; return
+  fi
+  if [ -n "$cwd" ] && [ ! -d "$cwd" ]; then
+    echo "The session's folder no longer exists: $cwd" >&2
+    rm -f -- "${prompt_file:-/nonexistent}"
+    pause; return
+  fi
+  if [ "$IN_WORKSPACE" = "1" ]; then
+    if [ -n "$sid" ] && tab=$(tab_for_session "$sid") && [ -n "$tab" ]; then
+      tmux select-window -t "$tab" || true
+      return
+    fi
+    tab=$(tmux new-window -P -F '#{window_id}' -n "$title" -c "${cwd:-$HOME}" \
+      "$(printf '%q ' "$SELF" --run "$agent" "$cwd" "$sid" "$prompt_file" "$name")")
+    if [ -n "$tab" ] && [ -n "$sid" ]; then tmux set-option -w -t "$tab" @atlas_sid "$sid" || true; fi
+    if [ -n "$tab" ]; then tmux set-option -w -t "$tab" @atlas_color "$(agent_hex "$agent")" || true; fi
+    return
+  fi
+  exec "$SELF" --run "$agent" "$cwd" "$sid" "$prompt_file" "$name"
+}
+
+start_new_session() {
+  local agents agent name=""
+  agents=$(installed_agents)
+  if [ -z "$agents" ]; then
+    echo "None of claude, codex or opencode is installed." >&2
+    pause; return
+  fi
+  # shellcheck disable=SC2086  # one agent name per word, on purpose
+  agent=$(pick "Start a new session with" $agents Back)
+  case "$agent" in
+    claude|codex|opencode) ;;
+    *) return ;;
+  esac
+  if [ "$agent" = "claude" ]; then
+    printf '%sSession name (optional): %s' "$ACCENT" "$RESET"
+    read -r name || name=""
+  fi
+  launch "$(tab_title "$agent" "${name:-new}")" "$agent" "$PWD" "" "" "$name"
+}
+
+open_session() {
+  # open_session AGENT SID CWD DISPLAY
+  launch "$(tab_title "$1" "$4")" "$1" "$3" "$2" "" ""
+}
+
+continue_in() {
+  # Hand a session over to another agent: a new session there, primed with
+  # the recent conversation, in the same folder.
+  local agent="$1" sid="$2" spath="$3" cwd="$4" display="$5" targets=() a target confirm file
+  for a in $(installed_agents); do [ "$a" != "$agent" ] && targets+=("$a"); done
+  if [ "${#targets[@]}" -eq 0 ]; then
+    echo "No other agent is installed to continue in." >&2
+    pause; return
+  fi
+  target=$(pick "Continue \"$display\" in" "${targets[@]}" Back)
+  case "$target" in claude|codex|opencode) ;; *) return ;; esac
+  confirm=$(pick "Send its recent conversation to $(agent_label "$target")'s model?" Cancel "Send and start")
+  [ "$confirm" = "Send and start" ] || return 0
+  file=$(mktemp "${TMPDIR:-/tmp}/atlas-handoff.XXXXXX")
+  if ! python3 "$ATLAS" --handoff "$agent" "$sid" "$spath" "$cwd" "$target" > "$file"; then
+    rm -f -- "$file"
+    echo "Couldn't read that session's conversation." >&2
+    pause; return
+  fi
+  launch "$(tab_title "$target" "← $display")" "$target" "$cwd" "" "$file" ""
+}
+
+switch_tab() {
+  local rows sel
+  rows=$(tmux list-windows -F '#{window_id}	#{window_index}: #{window_name}' | sed 1d)
+  if [ -z "$rows" ]; then
+    echo "No session tabs open yet. Open a session to give it a tab." >&2
+    pause; return
+  fi
+  sel=$(printf '%s\n' "$rows" | fzf --delimiter='\t' --with-nth=2 --layout=reverse \
+    --list-border=rounded --list-label=" Switch to tab " \
+    --footer="enter/double-click: switch · esc: back · tip: F1 comes back here" \
+    --prompt="❯ " --pointer="▶" --bind="double-click:accept" --color="$COLORS") || return 0
+  tmux select-window -t "$(printf '%s' "$sel" | cut -f1)" || true
+}
+
+close_workspace() {
+  local confirm
+  confirm=$(pick "Close the workspace and every tab in it?" Cancel "Close all tabs")
+  if [ "$confirm" = "Close all tabs" ]; then tmux kill-session || true; fi
+  return 0
+}
+
+delete_session() {
+  local agent="$1" sid="$2" path="$3" display="$4" confirm
+  confirm=$(pick "Delete: $display" Cancel "Yes, delete")
+  [ "$confirm" = "Yes, delete" ] || return 0
+  case "$agent" in
+    claude) rm -f -- "$path" ;;
+    codex) codex delete "$sid" || pause ;;
+    opencode) opencode session delete "$sid" || pause ;;
+  esac
+}
+
+rename_session() {
+  local agent="$1" sid="$2" cwd="$3" name
+  if [ "$agent" != "claude" ]; then
+    echo "$(agent_label "$agent") has no rename command yet." >&2
+    pause; return
+  fi
+  printf 'New name: '
+  read -r name || name=""
+  [ -n "$name" ] || return 0
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+    (cd "$cwd" && claude --resume "$sid" "/rename $name") || true
+  else
+    claude --resume "$sid" "/rename $name" || true
+  fi
+}
+
+next_filter() {
+  # Cycle: all -> running now (if cctop reports any) -> each agent with
+  # sessions here -> all.
+  local cycle=("") a i
+  if [ -n "$(python3 "$ATLAS" --tsv --live | head -1)" ]; then cycle+=(live); fi
+  for a in $(python3 "$ATLAS" --agents | cut -f1); do cycle+=("$a"); done
+  for i in "${!cycle[@]}"; do
+    if [ "${cycle[$i]}" = "$AGENT_FILTER" ]; then
+      AGENT_FILTER="${cycle[$(( (i + 1) % ${#cycle[@]} ))]}"
+      return
+    fi
+  done
+  AGENT_FILTER=""
+}
+
+show_terminal() {
+  # cctop offers no jump-to-session interface for other tools, so this
+  # brings the session's terminal app forward; find the tab yourself.
+  local bundle="$1"
+  if [ -n "$bundle" ] && command -v open >/dev/null 2>&1; then
+    open -b "$bundle" || pause
+  else
+    echo "Don't know which terminal this session is in." >&2
+    pause
+  fi
+}
+
+show_installed() {
+  # The agent programs on this Mac, their versions and custom agents.
+  python3 "$ATLAS" --installed | fzf --ansi --no-sort --disabled --layout=reverse \
+    --list-border=rounded --list-label=" Agents Installed " \
+    --prompt="  " --pointer=" " --info=hidden \
+    --footer="enter or esc: back" --color="$COLORS" >/dev/null || true
+}
+
+pinned() { printf '\t\t\t%s\t\t\t%s%s%s\n' "$1" "$BOLD$ACCENT" "$2" "$RESET"; }
+
+SORT_MODE="name"
+SELF_SUM=$(cksum < "$SELF")
+
+at_list() {
+  # Tells tmux whether the main list is on screen, so F1 and rejoining only
+  # send their refresh key (F5) to the list, never into a typing prompt.
+  if [ "$IN_WORKSPACE" = "1" ]; then tmux set-option @atlas_at_list "$1" 2>/dev/null || true; fi
+}
+
+while true; do
+  # Atlas was updated while this list was open: restart on the new version.
+  if [ "$IN_WORKSPACE" = "1" ] && [ "$(cksum < "$SELF")" != "$SELF_SUM" ]; then
+    restart_args=()
+    [ -n "$AGENT_FILTER" ] && restart_args+=(--agent="$AGENT_FILTER")
+    [ "$COMPACT" = "1" ] && restart_args+=(--compact)
+    exec "$SELF" "${restart_args[@]+"${restart_args[@]}"}"
+  fi
+  filter_args=()
+  if [ "$AGENT_FILTER" = "live" ]; then
+    filter_args=(--live)
+  elif [ -n "$AGENT_FILTER" ]; then
+    filter_args=(--agent="$AGENT_FILTER")
+  fi
+  if [ "$SORT_MODE" = "date" ]; then
+    LIST_ROWS=$(python3 "$ATLAS" --tsv --sort-by=date "${filter_args[@]+"${filter_args[@]}"}")
+    SORT_LABEL="most recent first"
+  else
+    LIST_ROWS=$(python3 "$ATLAS" --tsv --sort-by=name --grouped "${filter_args[@]+"${filter_args[@]}"}")
+    SORT_LABEL="A-Z"
+  fi
+  if [ -n "$AGENT_FILTER" ]; then
+    FILTER_LABEL="$(agent_label "$AGENT_FILTER")"
+  else
+    FILTER_LABEL="all agents"
+  fi
+
+  PINNED="$(pinned __NEW__ "+ Start New Session")"
+  if [ "$IN_WORKSPACE" = "1" ]; then
+    TABS=$(( $(tmux list-windows 2>/dev/null | wc -l) - 1 ))
+    [ "$TABS" -lt 0 ] && TABS=0
+    PINNED="$PINNED
+$(pinned __TABS__ "⧉ Switch Tab ($TABS open)")"
+  fi
+  PINNED="$PINNED
+$(pinned __AGENTS__ "◎ Agents Installed")
+$(pinned __SORT__ "↕ Toggle Sort")
+$(pinned __FILTER__ "⇄ Filter: $FILTER_LABEL")"
+  [ "$IN_WORKSPACE" = "1" ] && PINNED="$PINNED
+$(pinned __CLOSE__ "⏻ Close Workspace")"
+  if [ "$IN_WORKSPACE" = "1" ]; then
+    ESC_HINT="esc: leave (tabs keep running) · F1: back here"
+  else
+    ESC_HINT="esc: quit"
+  fi
+
+  # F5 (sent by tmux on F1 or on rejoining) ends this list like Enter
+  # does, and the loop draws it again with fresh data.
+  at_list 1
+  OUT=$(printf '%s\n%s\n' "$PINNED" "$LIST_ROWS" | \
+    fzf --ansi --delimiter='\t' --with-nth=7 --expect=f5 \
+        --header="$HEADER_TEXT
+$(python3 "$ATLAS" --installed-line)" --header-first \
+        --footer="type to search · enter/double-click: options · $ESC_HINT  (sort: $SORT_LABEL · $FILTER_LABEL)" \
+        --list-label=" All Sessions " \
+        "${FZF_BOX[@]}") || OUT=""
+  at_list 0
+  KEY=$(printf '%s\n' "$OUT" | sed -n 1p)
+  SELECTED=$(printf '%s\n' "$OUT" | sed -n 2p)
+  [ "$KEY" = "f5" ] && continue
+
+  if [ -z "$SELECTED" ]; then
+    if [ "$IN_WORKSPACE" = "1" ]; then
+      # Leave the workspace running; `all-sessions` comes back to it.
+      # No client attached (already left) makes this fail: never let that
+      # end the list, which would take the workspace's first tab with it.
+      tmux detach-client 2>/dev/null || sleep 1
+      continue
+    fi
+    echo "No session selected."
+    exit 0
+  fi
+
+  WHEN=$(printf '%s' "$SELECTED" | cut -f1)
+  CWD=$(printf '%s' "$SELECTED" | cut -f3)
+  SID=$(printf '%s' "$SELECTED" | cut -f4)
+  AGENT=$(printf '%s' "$SELECTED" | cut -f5)
+  SPATH=$(printf '%s' "$SELECTED" | cut -f6)
+  LIVE=$(printf '%s' "$SELECTED" | cut -f8)
+  BUNDLE=$(printf '%s' "$SELECTED" | cut -f9)
+  DISPLAY=$(printf '%s' "$SELECTED" | cut -f7 | sed $'s/\033\\[[0-9;]*m//g')
+  # The bare name, for tab titles: without "| ◐ waiting | Current Agent: …".
+  NAME_ONLY=$(printf '%s' "$DISPLAY" | sed -E 's/ \| Current Agent: .*$//; s/ \| (●|◐|○) [a-z]+$//')
+
+  case "$SID" in
+    __NEW__) start_new_session; continue ;;
+    __TABS__) switch_tab; continue ;;
+    __AGENTS__) show_installed; continue ;;
+    __CLOSE__) close_workspace; continue ;;
+    __SORT__) if [ "$SORT_MODE" = "date" ]; then SORT_MODE="name"; else SORT_MODE="date"; fi; continue ;;
+    __FILTER__) next_filter; continue ;;
+    "") continue ;;  # a letter divider
+  esac
+
+  INFO=$(python3 "$ATLAS" --info "$AGENT" "$SID" "$SPATH" "$WHEN" "$CWD") || INFO=""
+  ACTIONS=()
+  [ -n "$LIVE" ] && [ -n "$BUNDLE" ] && ACTIONS+=("Show its terminal")
+  ACTIONS+=(Open "Continue in…")
+  [ "$AGENT" = "claude" ] && ACTIONS+=(Rename)
+  ACTIONS+=(Delete Back)
+
+  if [ "$COMPACT" = "1" ]; then
+    ACTION=$(printf '%s\n' "${ACTIONS[@]}" | \
+      fzf --layout=reverse \
+          --ansi --header="$INFO" --header-border=rounded --header-label=" Info " \
+          --list-border=rounded --list-label=" $DISPLAY " \
+          --footer="enter/double-click: select · esc: back" \
+          --prompt="> " --pointer=">" --bind="double-click:accept" --color="$COLORS,list-label:$(agent_hex "$AGENT"):bold") || ACTION=""
+  else
+    # Size the preview from what's left once the search box, info box,
+    # action list and footer have their rows, so every action stays visible.
+    terminal_size
+    INFO_ROWS=$(printf '%s\n' "$INFO" | wc -l | tr -d ' ')
+    PREVIEW_ROWS=$(( TERM_LINES - INFO_ROWS - ${#ACTIONS[@]} - 16 ))
+    [ "$PREVIEW_ROWS" -lt 3 ] && PREVIEW_ROWS=3
+    PREVIEW_CMD="python3 $(printf '%q' "$ATLAS") --conversation $(printf '%q' "$AGENT") $(printf '%q' "$SID") $(printf '%q' "$SPATH")"
+    ACTION=$(printf '%s\n' "${ACTIONS[@]}" | \
+      fzf --layout=reverse \
+          --info=inline --input-border=rounded --input-label=" 🔍 Search " \
+          --ansi --header="$INFO" --header-border=rounded --header-label=" Session Info " \
+          --list-border=rounded --list-label=" $DISPLAY " \
+          --preview="$PREVIEW_CMD" --preview-window="down,$PREVIEW_ROWS,border-rounded" \
+          --preview-label=" Conversation " \
+          --footer="type to search · enter/double-click: select · esc: back" \
+          --prompt="❯ " --pointer="▶" --bind="double-click:accept" --color="$COLORS,list-label:$(agent_hex "$AGENT"):bold") || ACTION=""
+  fi
+
+  case "$ACTION" in
+    "Show its terminal") show_terminal "$BUNDLE" ;;
+    Open)
+      OWN_TAB=""
+      [ "$IN_WORKSPACE" = "1" ] && OWN_TAB=$(tab_for_session "$SID")
+      if [ -n "$LIVE" ] && [ -z "$OWN_TAB" ]; then
+        CHOICE=$(pick "Already running elsewhere: open a second copy?" Back "Open anyway")
+        [ "$CHOICE" = "Open anyway" ] || continue
+      fi
+      open_session "$AGENT" "$SID" "$CWD" "$NAME_ONLY" ;;
+    "Continue in…") continue_in "$AGENT" "$SID" "$SPATH" "$CWD" "$NAME_ONLY" ;;
+    Rename) rename_session "$AGENT" "$SID" "$CWD" ;;
+    Delete) delete_session "$AGENT" "$SID" "$SPATH" "$DISPLAY" ;;
+    *) ;;
+  esac
+done

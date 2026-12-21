@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
+  "name": "all-sessions-atlas",
+  "version": "0.1.0",
+  "description": "Marketplace for the All Sessions Atlas plugin",
+  "owner": {
+    "name": "maxhayim"
+  },
+  "plugins": [
+    {
+      "name": "all-sessions-atlas",
+      "description": "List every Claude Code, Codex and OpenCode session on this machine in one alphabetical list",
+      "source": "./plugins/all-sessions-atlas",
+      "category": "productivity"
+    }
+  ]
+}
