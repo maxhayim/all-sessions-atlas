@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Tabs show the session's name only (their colour shows the agent); the
+  list's tab is "All Sessions". The terminal's own tab title is that name
+  and " | ASA", e.g. "Fix login test | ASA".
+
 ## 0.1.0 (2026-12-21)
 
 First version: the successor to Claude Code Sessions Viewer v3.0.0, for every

@@ -185,10 +185,13 @@ start_workspace() {
   fi
   # Its own server, so the settings and F1 key stay out of your other tmux
   # sessions. -A rejoins a workspace that is already running.
-  exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -A -s atlas -n Atlas \
+  exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -A -s atlas -n "All Sessions" \
     -e ATLAS_WORKSPACE=1 "$(printf '%q ' "$SELF" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}")"
 }
 if [ "$WORKSPACE" = "1" ] && [ "$IN_WORKSPACE" = "0" ]; then start_workspace; fi
+# Outside the workspace, name the terminal's own tab (the workspace's
+# tmux sets it from atlas-tmux.conf).
+if [ "$IN_WORKSPACE" = "0" ] && [ -t 1 ]; then printf '\033]0;All Sessions | ASA\007'; fi
 
 if ! command -v fzf >/dev/null 2>&1; then
   echo "fzf is required. Install it with 'brew install fzf' or 'sudo apt-get install fzf'," >&2
@@ -266,14 +269,10 @@ agent_hex() {
   esac
 }
 
-short_label() {
-  case "$1" in claude) echo "Claude" ;; *) agent_label "$1" ;; esac
-}
-
 tab_title() {
-  # tab_title AGENT TEXT: "Claude: fix login…", short enough for a tab bar.
-  local t
-  t="$(short_label "$1"): $2"
+  # tab_title AGENT TEXT: the session's name only, short enough for a tab
+  # bar; the tab's colour shows the agent.
+  local t="$2"
   [ "${#t}" -gt 30 ] && t="${t:0:29}…"
   printf '%s' "$t"
 }
@@ -327,7 +326,7 @@ start_new_session() {
     printf '%sSession name (optional): %s' "$ACCENT" "$RESET"
     read -r name || name=""
   fi
-  launch "$(tab_title "$agent" "${name:-new}")" "$agent" "$PWD" "" "" "$name"
+  launch "$(tab_title "$agent" "${name:-New session}")" "$agent" "$PWD" "" "" "$name"
 }
 
 open_session() {
