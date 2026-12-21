@@ -1,10 +1,3 @@
-> [!TIP]
-> ## Launch it by typing in your terminal:
-> ```bash
-> all-sessions
-> ```
-> Then pick a session and its agent: Claude Code, Codex or OpenCode. See [Launch it in your terminal of choice](#launch-it-in-your-terminal-of-choice) to open it straight from Terminal, iTerm2, Tabby and others.
-
 ```
 ╭──────────────────────────────────────────╮
 │                                          │
@@ -38,6 +31,13 @@
 <p>Each agent has its own picker, and each one shows only that agent's sessions, often only those from the current folder. All Sessions Atlas reads the session files the agents already keep on your machine and puts them side by side.</p>
 
 > **Unofficial, community-built project.** Not affiliated with, endorsed by or sponsored by Anthropic, OpenAI or the OpenCode project. It reads their local session files and runs your own `claude`, `codex` and `opencode` binaries.
+
+> [!TIP]
+> ## Launch it by typing in your terminal:
+> ```bash
+> all-sessions
+> ```
+> Then pick a session and its agent: Claude Code, Codex or OpenCode. See [Launch it in your terminal of choice](#launch-it-in-your-terminal-of-choice) to open it straight from Terminal, iTerm2, Tabby and others.
 
 <h2>Screenshots</h2>
 
