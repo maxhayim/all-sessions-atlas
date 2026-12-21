@@ -101,6 +101,23 @@ As a Claude Code plugin, for the `/atlas` command:
 /plugin install all-sessions-atlas@all-sessions-atlas
 ```
 
+<h3>Launch it in your terminal of choice</h3>
+
+It runs in any terminal: open a new window or tab, in any folder, and type `all-sessions`. To have a terminal open straight into it, give it a profile or launch command:
+
+| Terminal | Open straight into it |
+|---|---|
+| Terminal (macOS) | Settings → Profiles → pick or duplicate a profile → Shell → Startup: **Run command** `all-sessions`, with **Run inside shell** ticked |
+| iTerm2 | Settings → Profiles → General → Command: **Login Shell**, and **Send text at start** `all-sessions` |
+| Tabby | Settings → Profiles & connections → New profile → Local terminal, Command `zsh` (or `bash`), Arguments `-lc` and `all-sessions` |
+| WezTerm | `wezterm start -- zsh -lc all-sessions` |
+| kitty | `kitty zsh -lc all-sessions` |
+| Alacritty | `alacritty -e zsh -lc all-sessions` |
+| GNOME Terminal | `gnome-terminal -- bash -lc all-sessions` |
+| Any other | Run `all-sessions` once the shell opens, or set your terminal's start-up command to `zsh -lc all-sessions` |
+
+Going through `zsh -lc` (or `bash -lc`) loads your usual `PATH`, so Homebrew's `fzf`, `python3` and the command itself are found. Run it in the terminal itself, not inside an agent: opening a session replaces the browser with that agent.
+
 <h2>Usage</h2>
 
 <h3>Visual browser</h3>
