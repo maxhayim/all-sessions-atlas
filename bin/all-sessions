@@ -195,11 +195,12 @@ start_workspace() {
     exit 1
   fi
   # Its own server, so the settings and F1 key stay out of your other tmux
-  # sessions. -A rejoins a workspace that is already running.
-  # Rejoining always opens on the list (tab 0), not the last session tab.
-  env -u TMUX tmux -L "$TMUX_SOCKET" select-window -t atlas:0 2>/dev/null || true
-  exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -A -s atlas -n "All Sessions" \
-    -e ATLAS_WORKSPACE=1 "$(printf '%q ' "$SELF" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}")"
+  # sessions. Each launch is a workspace of its own: every terminal tab has
+  # its own list and session tabs, and closing that terminal tab ends them
+  # (destroy-unattached), like any other terminal tab.
+  exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -s "atlas-$$" -n "All Sessions" \
+    -e ATLAS_WORKSPACE=1 "$(printf '%q ' "$SELF" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}")" \
+    \; set-option destroy-unattached on
 }
 if [ "$IN_SESSION_TAB" = "1" ]; then
   # Already in the workspace: switch to the list tab rather than nesting.
@@ -389,7 +390,9 @@ switch_tab() {
 
 close_workspace() {
   local confirm
-  confirm=$(pick "Close the workspace and every tab in it?" Cancel "Close all tabs")
+  local open
+  open=$(( $(tmux list-windows | wc -l | tr -d ' ') - 1 ))
+  confirm=$(pick "Quit and close the $open open session tab(s)?" Cancel "Close all tabs")
   if [ "$confirm" = "Close all tabs" ]; then tmux kill-session || true; fi
   return 0
 }
@@ -508,7 +511,7 @@ $(pinned __FILTER__ "⇄ Filter: $FILTER_LABEL")"
   [ "$IN_WORKSPACE" = "1" ] && PINNED="$PINNED
 $(pinned __CLOSE__ "⏻ Close Workspace")"
   if [ "$IN_WORKSPACE" = "1" ]; then
-    ESC_HINT="esc: leave (tabs keep running) · F1: back here"
+    ESC_HINT="esc: quit · F1: back here"
   else
     ESC_HINT="esc: quit"
   fi
@@ -530,10 +533,10 @@ $(python3 "$ATLAS" --installed-line)" --header-first \
 
   if [ -z "$SELECTED" ]; then
     if [ "$IN_WORKSPACE" = "1" ]; then
-      # Leave the workspace running; `all-sessions` comes back to it.
-      # No client attached (already left) makes this fail: never let that
-      # end the list, which would take the workspace's first tab with it.
-      tmux detach-client 2>/dev/null || sleep 1
+      # Quit: with no session tabs open the list just ends (and with it this
+      # terminal tab's workspace); with some open, ask before closing them.
+      if [ "$(tmux list-windows | wc -l | tr -d ' ')" -le 1 ]; then exit 0; fi
+      close_workspace
       continue
     fi
     echo "No session selected."

@@ -147,7 +147,8 @@ Everything stays in one window:
 
 - The list stays in the first tab. Opening a session gives it a tab of its own, named after the agent and session. If it is already open, you jump to its tab instead.
 - **F1** from any tab returns to the list. Click a tab at the top, or use **⧉ Switch Tab**, to go straight to one.
-- **Esc** in the list leaves the workspace with every tab still running. Run `all-sessions` again to come back to it. **⏻ Close Workspace** ends it and every tab.
+- **Each terminal tab is its own workspace.** Run `all-sessions` in two Tabby (or iTerm2, Terminal…) tabs and each gets its own list and session tabs; switching in one never touches the other. Closing that terminal tab ends its workspace and the agents opened in it, like any terminal tab.
+- **Esc** in the list quits. If session tabs are still open it asks first; **⏻ Close Workspace** does the same.
 - It runs on its own tmux server, so it doesn't touch your other tmux sessions or `~/.tmux.conf`.
 
 **Continue in…** moves work from one agent to another. Pick a session, then **Continue in…**, then the agent to continue in. An agent can't resume another agent's session, so Atlas starts a new session in the same folder. Its first prompt carries the newest part of the conversation (about 12,000 characters, long messages shortened) and the path to the full transcript, and asks the agent to summarise where things stand. Atlas asks before sending, because the conversation goes to the other agent's model. The new session opens in its own tab, next to the original.
