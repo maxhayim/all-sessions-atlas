@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Fixed: running `all-sessions` again opened the last session tab instead
+  of the list. It now always opens on the list; typed inside a session tab it
+  switches to the list instead of starting a second one there. Agents in
+  session tabs no longer inherit the workspace marker.
 - Tabs show the session's name only (their colour shows the agent); the
   list's tab is "All Sessions". The terminal's own tab title is that name
   and " | ASA", e.g. "Fix login test | ASA".

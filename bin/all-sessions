@@ -34,6 +34,7 @@ TMUX_SOCKET="${ATLAS_TMUX_SOCKET:-atlas}"
 # each workspace tab. A prompt file is read once and deleted.
 run_agent() {
   local agent="$1" cwd="$2" sid="$3" prompt_file="$4" name="$5" prompt=""
+  unset ATLAS_WORKSPACE   # the agent and its shells are not the list
   if [ -n "$prompt_file" ] && [ -f "$prompt_file" ]; then
     prompt=$(cat -- "$prompt_file")
     rm -f -- "$prompt_file"
@@ -62,8 +63,18 @@ if [ "${1:-}" = "--run" ]; then
   run_agent "$2" "$3" "$4" "$5" "$6"
 fi
 
+# In the workspace's own tmux server? Only its list tab (tab 0) runs the
+# list there; typed in a session tab, all-sessions goes back to the list.
 IN_WORKSPACE=0
-if [ -n "${TMUX:-}" ] && [ "${ATLAS_WORKSPACE:-}" = "1" ]; then IN_WORKSPACE=1; fi
+IN_SESSION_TAB=0
+if [ -n "${TMUX:-}" ] && [ "$(basename "${TMUX%%,*}")" = "$TMUX_SOCKET" ]; then
+  if [ "${ATLAS_WORKSPACE:-}" = "1" ] && \
+     [ "$(tmux display-message -p -t "${TMUX_PANE:-}" '#{window_index}' 2>/dev/null)" = "0" ]; then
+    IN_WORKSPACE=1
+  else
+    IN_SESSION_TAB=1
+  fi
+fi
 
 # If the list reads a non-default Codex store, point Codex's own commands
 # (resume, delete) at the same one.
@@ -185,9 +196,15 @@ start_workspace() {
   fi
   # Its own server, so the settings and F1 key stay out of your other tmux
   # sessions. -A rejoins a workspace that is already running.
+  # Rejoining always opens on the list (tab 0), not the last session tab.
+  env -u TMUX tmux -L "$TMUX_SOCKET" select-window -t atlas:0 2>/dev/null || true
   exec env -u TMUX tmux -L "$TMUX_SOCKET" -f "$TMUX_CONF" new-session -A -s atlas -n "All Sessions" \
     -e ATLAS_WORKSPACE=1 "$(printf '%q ' "$SELF" "${PASSTHROUGH[@]+"${PASSTHROUGH[@]}"}")"
 }
+if [ "$IN_SESSION_TAB" = "1" ]; then
+  # Already in the workspace: switch to the list tab rather than nesting.
+  tmux select-window -t :0 && exit 0
+fi
 if [ "$WORKSPACE" = "1" ] && [ "$IN_WORKSPACE" = "0" ]; then start_workspace; fi
 # Outside the workspace, name the terminal's own tab (the workspace's
 # tmux sets it from atlas-tmux.conf).
