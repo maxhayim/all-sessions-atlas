@@ -465,7 +465,7 @@ SORT_MODE="name"
 SELF_SUM=$(cksum < "$SELF")
 
 at_list() {
-  # Tells tmux whether the main list is on screen, so F1 and rejoining only
+  # Tells tmux whether the main list is on screen, so F1 only
   # send their refresh key (F5) to the list, never into a typing prompt.
   if [ "$IN_WORKSPACE" = "1" ]; then tmux set-option @atlas_at_list "$1" 2>/dev/null || true; fi
 }
@@ -516,7 +516,7 @@ $(pinned __CLOSE__ "⏻ Close Workspace")"
     ESC_HINT="esc: quit"
   fi
 
-  # F5 (sent by tmux on F1 or on rejoining) ends this list like Enter
+  # F5 (sent by tmux on F1) ends this list like Enter
   # does, and the loop draws it again with fresh data.
   at_list 1
   OUT=$(printf '%s\n%s\n' "$PINNED" "$LIST_ROWS" | \
