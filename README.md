@@ -186,14 +186,14 @@ Each agent has an adapter that turns its storage into the same session record: i
 | Agent | Open | Rename | Delete |
 |---|---|---|---|
 | Claude Code | `claude --resume <id>` | adds the name records `/rename` writes to its transcript, without opening it | removes the transcript file |
-| Codex | `codex resume <id>` | — | `codex delete <id>` |
-| OpenCode | `opencode --session <id>` | — | `opencode session delete <id>` |
+| Codex | `codex resume <id>` | Atlas keeps the name; `/rename` inside the session also works | `codex delete <id>` |
+| OpenCode | `opencode --session <id>` | Atlas keeps the name; `/rename` or Ctrl+R inside the session also works | `opencode session delete <id>` |
 
 <h2>Known Limitations</h2>
 
 - **OpenCode** support is checked against one real session from OpenCode 2.5.1. Older releases that stored sessions as JSON files are not read. The desktop app and the CLI share one database, so both are covered.
-- **Every new session must be named.** Start New Session and Continue in… ask for a name before the agent starts; Enter with no name asks again, Esc cancels. Claude Code gets it with `claude --name`. Codex and OpenCode have no way to name a session, so Atlas keeps the name (in `~/.local/state/all-sessions-atlas/names.json`, or `ATLAS_STATE_DIR`) and gives it to the session that agent creates in that folder next.
-- **Rename** works for every agent from the list, without opening the session. Names Atlas keeps for Codex and OpenCode show in Atlas only, not in those agents' own pickers.
+- **Every new session must be named.** Start New Session and Continue in… ask for a name before the agent starts; Enter with no name asks again, Esc cancels. Claude Code gets it with `claude --name`. Codex and OpenCode can rename a session from inside it (`/rename`) but take no name when one starts, so Atlas keeps the name (in `~/.local/state/all-sessions-atlas/names.json`, or `ATLAS_STATE_DIR`) and gives it to the session that agent creates in that folder next.
+- **Rename** works for every agent from the list, without opening the session. Names Atlas keeps for Codex and OpenCode show in Atlas only, not in those agents' own pickers. If you later rename the session inside Codex or OpenCode with `/rename`, that newer name wins in Atlas too (their automatic first name doesn't count as a rename).
 - Archived Codex sessions and OpenCode child sessions are left out, as the agents' own pickers do.
 - Claude Code's context figure assumes the 200K standard window; extended-context sessions can hold more.
 - Cloud Sessions and the Homebrew formula from Claude Code Sessions Viewer are not carried over yet. Running sessions come from cctop instead of `claude agents`.

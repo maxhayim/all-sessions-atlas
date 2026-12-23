@@ -1,10 +1,17 @@
 """Names you give sessions in Atlas, for agents that have no naming command
 of their own (Codex, OpenCode). Claude Code names its own sessions.
 
+Codex and OpenCode can rename a session from inside it (/rename), but
+neither takes a name when a new session starts.
+
 A new session is named before its agent starts, when its id is not known
 yet. So Atlas notes a *pending* name (agent, folder, start time) and, the
 next time it lists sessions, gives it to the first session of that agent
 created in that folder after the start. Renames are stored by id at once.
+
+Each stored name also notes the agent's own name at that moment. If the
+agent's name changes later (a /rename inside the session), the agent's
+newer name wins and Atlas forgets its own.
 
 Stored at $XDG_STATE_HOME/all-sessions-atlas/names.json (default
 ~/.local/state/...), readable only by you. ATLAS_STATE_DIR moves it.
@@ -58,6 +65,11 @@ def _save(data: Dict) -> None:
             pass
 
 
+def _placeholder(name) -> bool:
+    """No real name yet: none, or OpenCode's default "New session - <time>"."""
+    return not name or name.startswith(("New session - ", "Child session - "))
+
+
 def remember_new(agent: str, cwd: str, name: str) -> None:
     """Note the name for the session this agent is about to create in cwd."""
     data = _load()
@@ -85,7 +97,8 @@ def rename(agent: str, session_id: str, name: str, path: str = "") -> None:
                     + "".join(json.dumps(r, ensure_ascii=False, separators=(",", ":")) + "\n" for r in records))
         return
     data = _load()
-    data["names"][f"{agent}:{session_id}"] = name
+    # The agent's own name is noted on the next listing (seen: unknown yet).
+    data["names"][f"{agent}:{session_id}"] = {"name": name, "seen": None, "pending_seen": True}
     _save(data)
 
 
@@ -109,14 +122,35 @@ def apply(sessions: List[Session]) -> None:
         ]
         if candidates:
             first = min(candidates, key=lambda s: s.created or s.mtime)
-            named[f"{first.agent}:{first.session_id}"] = p.get("name", "")
+            named[f"{first.agent}:{first.session_id}"] = {"name": p.get("name", ""), "seen": first.name}
             changed = True
         else:
             keep.append(p)
     data["pending"] = keep
+    for s in sessions:
+        key = f"{s.agent}:{s.session_id}"
+        entry = named.get(key)
+        if not entry:
+            continue
+        if isinstance(entry, str):        # older store: note the agent's name now
+            entry = named[key] = {"name": entry, "seen": s.name}
+            changed = True
+        elif entry.pop("pending_seen", False):
+            entry["seen"] = s.name
+            changed = True
+        elif s.name != entry.get("seen"):
+            if _placeholder(entry.get("seen")):
+                # The agent's first automatic name (Codex names a thread after
+                # its first message, OpenCode replaces "New session - …"):
+                # not a rename, so Atlas's name stays.
+                entry["seen"] = s.name
+            else:
+                # Renamed inside the agent since Atlas named it: the agent wins.
+                del named[key]
+                changed = True
+                continue
+            changed = True
+        if entry.get("name"):
+            s.name = entry["name"]
     if changed:
         _save(data)
-    for s in sessions:
-        name = named.get(f"{s.agent}:{s.session_id}")
-        if name:
-            s.name = name

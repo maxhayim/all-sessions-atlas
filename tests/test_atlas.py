@@ -353,6 +353,31 @@ class AtlasTest(unittest.TestCase):
         self.assertEqual(got[old]["name"], "Earlier try")
         self.assertEqual(got[new]["name"], "Billing fix")
 
+        def codex_names(**names):
+            # Codex's own thread names, as its session_index.jsonl keeps them.
+            with open(codex_home / "session_index.jsonl", "a") as f:
+                for sid, name in names.items():
+                    f.write(json.dumps({"id": sid, "thread_name": name,
+                                        "updated_at": "2026-12-23T12:00:00Z"}) + "\n")
+
+        def listed():
+            return {s["session_id"]: s["name"]
+                    for s in json.loads(self.run_cli("--json", "--agent=codex", env=env))}
+
+        # Codex names the new thread after its first message: not a rename.
+        codex_names(**{new: "hi"})
+        self.assertEqual(listed()[new], "Billing fix")
+        # /rename inside Codex later: Codex's newer name wins.
+        codex_names(**{new: "Renamed in Codex"})
+        self.assertEqual(listed()[new], "Renamed in Codex")
+        # The same for a session renamed in Atlas after Codex had named it.
+        codex_names(**{old: "hi"})
+        self.run_cli("--rename", "codex", old, "Atlas name", env=env)
+        self.assertEqual(listed()[old], "Atlas name")
+        self.assertEqual(listed()[old], "Atlas name")
+        codex_names(**{old: "Codex rename"})
+        self.assertEqual(listed()[old], "Codex rename")
+
     # --- project grouping --------------------------------------------------
 
     def test_project_from_any_remote_or_repo_folder(self):

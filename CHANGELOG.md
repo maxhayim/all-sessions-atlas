@@ -8,6 +8,8 @@
 - Rename from the list for every agent, without opening the session.
   Claude Code: the same name records `/rename` writes; Codex and OpenCode:
   kept by Atlas. Claude's `custom-title` records are read as names too.
+- A later `/rename` inside Codex or OpenCode wins over the name Atlas kept;
+  their automatic first name does not.
 - Each terminal tab is its own workspace: every `all-sessions` launch gets
   its own list and session tabs, so tabs in one terminal tab never switch
   another. Closing the terminal tab ends its workspace. Esc quits (asking
