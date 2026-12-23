@@ -154,11 +154,12 @@ def sessions() -> List[Session]:
         # Which OpenCode agent (build, plan, a custom one) and model ran it.
         agent_col = "agent" if "agent" in cols else "null"
         model_col = "model" if "model" in cols else "null"
+        created_col = "time_created" if "time_created" in cols else "null"
         rows = con.execute(
-            f"select id, directory, title, time_updated, {agent_col}, {model_col} from session_v2 where "
+            f"select id, directory, title, time_updated, {agent_col}, {model_col}, {created_col} from session_v2 where "
             + " and ".join(where)
         ).fetchall()
-        for sid, directory, title, updated, oc_agent, model in rows:
+        for sid, directory, title, updated, oc_agent, model, created in rows:
             msgs = _messages(con, sid)
             first_user = next((t for r, t in msgs if r == "user"), None)
             if not oc_agent or not model:
@@ -171,6 +172,7 @@ def sessions() -> List[Session]:
                 path=path,
                 cwd=directory or "",
                 mtime=_seconds(updated),
+                created=_seconds(created) if created else 0.0,
                 preview=one_line(first_user) if first_user else NO_PREVIEW,
                 name=(title or "").strip() or None,
                 messages=len(msgs),

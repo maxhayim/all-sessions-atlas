@@ -40,12 +40,18 @@ run_agent() {
     rm -f -- "$prompt_file"
   fi
   if [ -n "$cwd" ] && [ -d "$cwd" ]; then cd "$cwd"; fi
+  # A new session's name: Claude Code takes it with --name; for Codex and
+  # OpenCode, Atlas keeps it and gives it to the session they create here.
+  local claude_name=()
+  if [ -z "$sid" ] && [ -n "$name" ]; then
+    if [ "$agent" = "claude" ]; then claude_name=(--name "$name")
+    else python3 "$ATLAS" --name-new "$agent" "$PWD" "$name" || true; fi
+  fi
   case "$agent" in
     claude)
       if [ -n "$sid" ]; then exec claude --resume "$sid"
-      elif [ -n "$prompt" ]; then exec claude "$prompt"
-      elif [ -n "$name" ]; then exec claude "/rename $name"
-      else exec claude; fi ;;
+      elif [ -n "$prompt" ]; then exec claude ${claude_name[@]+"${claude_name[@]}"} "$prompt"
+      else exec claude ${claude_name[@]+"${claude_name[@]}"}; fi ;;
     codex)
       if [ -n "$sid" ]; then exec codex resume "$sid"
       elif [ -n "$prompt" ]; then exec codex "$prompt"
@@ -269,6 +275,23 @@ pick() {
 
 pause() { read -r -p "Press enter to continue..." _ || true; }
 
+ask_name() {
+  # ask_name "<label>" [suggestion]: a required name. Prints it, or nothing
+  # (and fails) when Esc cancels. Enter with no name asks again.
+  local label="$1" suggestion="${2:-}" out rc note="type a name and press enter · esc: cancel"
+  while :; do
+    rc=0
+    out=$(fzf --print-query --disabled --layout=reverse --no-info \
+      --input-border=rounded --input-label=" $label " --query="$suggestion" \
+      --prompt="Name: " --footer="$note" --color="$COLORS" < /dev/null) || rc=$?
+    [ "$rc" -eq 130 ] && return 1
+    out=$(printf '%s\n' "$out" | sed -n 1p | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+    if [ -n "$out" ]; then printf '%s' "$out"; return 0; fi
+    note="A name is required, so you can find this session later · esc: cancel"
+    suggestion=""
+  done
+}
+
 installed_agents() {
   local cli
   for cli in claude codex opencode; do
@@ -340,11 +363,9 @@ start_new_session() {
     claude|codex|opencode) ;;
     *) return ;;
   esac
-  if [ "$agent" = "claude" ]; then
-    printf '%sSession name (optional): %s' "$ACCENT" "$RESET"
-    read -r name || name=""
-  fi
-  launch "$(tab_title "$agent" "${name:-New session}")" "$agent" "$PWD" "" "" "$name"
+  # Every new session gets a name, so it can be found again later.
+  name=$(ask_name "Name your new $(agent_label "$agent") session") || return 0
+  launch "$(tab_title "$agent" "$name")" "$agent" "$PWD" "" "" "$name"
 }
 
 open_session() {
@@ -355,7 +376,7 @@ open_session() {
 continue_in() {
   # Hand a session over to another agent: a new session there, primed with
   # the recent conversation, in the same folder.
-  local agent="$1" sid="$2" spath="$3" cwd="$4" display="$5" targets=() a target confirm file
+  local agent="$1" sid="$2" spath="$3" cwd="$4" display="$5" targets=() a target confirm file name
   for a in $(installed_agents); do [ "$a" != "$agent" ] && targets+=("$a"); done
   if [ "${#targets[@]}" -eq 0 ]; then
     echo "No other agent is installed to continue in." >&2
@@ -365,13 +386,14 @@ continue_in() {
   case "$target" in claude|codex|opencode) ;; *) return ;; esac
   confirm=$(pick "Send its recent conversation to $(agent_label "$target")'s model?" Cancel "Send and start")
   [ "$confirm" = "Send and start" ] || return 0
+  name=$(ask_name "Name the new $(agent_label "$target") session" "$display") || return 0
   file=$(mktemp "${TMPDIR:-/tmp}/atlas-handoff.XXXXXX")
   if ! python3 "$ATLAS" --handoff "$agent" "$sid" "$spath" "$cwd" "$target" > "$file"; then
     rm -f -- "$file"
     echo "Couldn't read that session's conversation." >&2
     pause; return
   fi
-  launch "$(tab_title "$target" "← $display")" "$target" "$cwd" "" "$file" ""
+  launch "$(tab_title "$target" "$name")" "$target" "$cwd" "" "$file" "$name"
 }
 
 switch_tab() {
@@ -409,19 +431,10 @@ delete_session() {
 }
 
 rename_session() {
-  local agent="$1" sid="$2" cwd="$3" name
-  if [ "$agent" != "claude" ]; then
-    echo "$(agent_label "$agent") has no rename command yet." >&2
-    pause; return
-  fi
-  printf 'New name: '
-  read -r name || name=""
-  [ -n "$name" ] || return 0
-  if [ -n "$cwd" ] && [ -d "$cwd" ]; then
-    (cd "$cwd" && claude --resume "$sid" "/rename $name") || true
-  else
-    claude --resume "$sid" "/rename $name" || true
-  fi
+  # Renames from the list, without opening the session.
+  local agent="$1" sid="$2" path="$3" current="${4:-}" name
+  name=$(ask_name "Rename this session" "$current") || return 0
+  python3 "$ATLAS" --rename "$agent" "$sid" "$name" "$path" || pause
 }
 
 next_filter() {
@@ -568,7 +581,7 @@ $(python3 "$ATLAS" --installed-line)" --header-first \
   ACTIONS=()
   [ -n "$LIVE" ] && [ -n "$BUNDLE" ] && ACTIONS+=("Show its terminal")
   ACTIONS+=(Open "Continue in…")
-  [ "$AGENT" = "claude" ] && ACTIONS+=(Rename)
+  ACTIONS+=(Rename)
   ACTIONS+=(Delete Back)
 
   if [ "$COMPACT" = "1" ]; then
@@ -608,7 +621,7 @@ $(python3 "$ATLAS" --installed-line)" --header-first \
       fi
       open_session "$AGENT" "$SID" "$CWD" "$NAME_ONLY" ;;
     "Continue in…") continue_in "$AGENT" "$SID" "$SPATH" "$CWD" "$NAME_ONLY" ;;
-    Rename) rename_session "$AGENT" "$SID" "$CWD" ;;
+    Rename) rename_session "$AGENT" "$SID" "$SPATH" "$NAME_ONLY" ;;
     Delete) delete_session "$AGENT" "$SID" "$SPATH" "$DISPLAY" ;;
     *) ;;
   esac

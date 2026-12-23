@@ -15,6 +15,9 @@ Usage:
   all_sessions.py --conversation AGENT ID PATH
   all_sessions.py --handoff AGENT ID PATH CWD TARGET   prompt that carries a
                                        session's recent conversation to TARGET
+  all_sessions.py --name-new AGENT CWD NAME   name the session AGENT is about to start in CWD
+  all_sessions.py --rename AGENT ID NAME [PATH]   rename without opening the session
+                                      (Claude Code: in its transcript at PATH; others: Atlas keeps it)
   all_sessions.py --installed-line     one line naming the agent programs installed
   all_sessions.py --installed          those programs with versions and custom agents
   all_sessions.py --version
@@ -33,6 +36,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from atlas import __version__, installed, live  # noqa: E402
 from atlas.adapters import ADAPTERS, codex  # noqa: E402
 from atlas.core import Session, assign_project, short_tokens  # noqa: E402
+from atlas import names  # noqa: E402
 
 DIVIDER_MARK = "§"
 MAX_MESSAGES = 20
@@ -70,6 +74,7 @@ def gather(agents: Optional[List[str]] = None) -> List[Session]:
                 s.live = {"status": now.status, "marker": now.marker, "pid": now.pid,
                           "terminal": now.terminal, "bundle_id": now.bundle_id, "branch": now.branch}
             found.append(s)
+    names.apply(found)
     return found
 
 
@@ -234,8 +239,8 @@ def print_installed_line() -> None:
     if not progs:
         print("No agent programs found on PATH")
         return
-    names = " · ".join(colored_label(p["cli"], p["label"]) for p in progs)
-    print(f"{MUTED}Agents installed:{RESET} {names}")
+    labels = " · ".join(colored_label(p["cli"], p["label"]) for p in progs)
+    print(f"{MUTED}Agents installed:{RESET} {labels}")
 
 
 def print_installed() -> None:
@@ -331,6 +336,19 @@ def main() -> None:
             print("Select a session to see its conversation.")
             return
         print_conversation(agent, sid, path)
+        return
+    if "--name-new" in argv:
+        agent, cwd, name = positional_after("--name-new")[:3]
+        if agent and name:
+            names.remember_new(agent, cwd, name)
+        return
+    if "--rename" in argv:
+        agent, sid, name, path = positional_after("--rename")[:4]
+        if agent and sid and name:
+            try:
+                names.rename(agent, sid, name, path)
+            except OSError as e:
+                sys.exit(f"Couldn't rename: {e}")
         return
     if "--installed-line" in argv:
         print_installed_line()

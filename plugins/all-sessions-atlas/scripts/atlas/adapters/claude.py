@@ -100,6 +100,7 @@ def load(path: Path, fallback_cwd: str = "") -> Optional[Session]:
             wanted = (
                 (cwd is None and '"cwd"' in raw)
                 or '"agent-name"' in raw
+                or '"custom-title"' in raw
                 or (is_user and preview is None)
             )
             if is_assistant and '"usage"' in raw:
@@ -112,7 +113,9 @@ def load(path: Path, fallback_cwd: str = "") -> Optional[Session]:
             if cwd is None and obj.get("cwd"):
                 cwd = obj["cwd"]
             if obj.get("type") == "agent-name" and obj.get("agentName"):
-                name = obj["agentName"]  # set by /rename; the last one wins
+                name = obj["agentName"]  # set by /rename or --name; the last one wins
+            elif obj.get("type") == "custom-title" and obj.get("customTitle"):
+                name = obj["customTitle"]
             msg = obj.get("message") or {}
             if is_user and preview is None and msg.get("role") == "user":
                 text = one_line(_text(msg.get("content")))

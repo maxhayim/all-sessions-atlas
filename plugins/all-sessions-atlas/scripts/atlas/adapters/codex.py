@@ -12,6 +12,15 @@ from typing import Dict, Iterator, List, Optional, Tuple
 from ..cache import cached
 from ..core import NO_PREVIEW, Session, env_path, one_line
 
+
+def _started(path: Path) -> float:
+    """rollout-YYYY-MM-DDTHH-MM-SS-<uuid>.jsonl: the start, in local time."""
+    import time
+    try:
+        return time.mktime(time.strptime(path.name[8:27], "%Y-%m-%dT%H-%M-%S"))
+    except (ValueError, OverflowError):
+        return 0.0
+
 KEY = "codex"
 LABEL = "Codex"
 CLI = "codex"
@@ -89,7 +98,9 @@ def _message(obj: dict) -> Optional[Tuple[str, str]]:
 
 def load(path: Path, names: Dict[str, str]) -> Optional[Session]:
     try:
-        mtime = path.stat().st_mtime
+        st = path.stat()
+        mtime = st.st_mtime
+        created = getattr(st, "st_birthtime", 0.0) or _started(path) or mtime
     except OSError:
         return None
     sid = None
@@ -127,6 +138,7 @@ def load(path: Path, names: Dict[str, str]) -> Optional[Session]:
         path=str(path),
         cwd=cwd,
         mtime=mtime,
+        created=created,
         preview=preview or NO_PREVIEW,
         name=names.get(sid),
         messages=messages,

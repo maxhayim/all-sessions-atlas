@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Every new session must be named: Start New Session and Continue in… ask
+  for a name (required; Esc cancels). Claude Code gets `--name`; for Codex
+  and OpenCode Atlas keeps the name and gives it to the new session.
+- Rename from the list for every agent, without opening the session.
+  Claude Code: the same name records `/rename` writes; Codex and OpenCode:
+  kept by Atlas. Claude's `custom-title` records are read as names too.
 - Each terminal tab is its own workspace: every `all-sessions` launch gets
   its own list and session tabs, so tabs in one terminal tab never switch
   another. Closing the terminal tab ends its workspace. Esc quits (asking
