@@ -121,5 +121,6 @@ def build(root: Path) -> dict:
         "ATLAS_CODEX_DIR": str(codex),
         "ATLAS_OPENCODE_DB": str(db),
         "ATLAS_CACHE_DIR": str(root / "cache"),
+        "ATLAS_STATE_DIR": str(root / "state"),
         "NO_COLOR": "1",
     }

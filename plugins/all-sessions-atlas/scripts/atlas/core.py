@@ -31,6 +31,7 @@ class Session:
     project_name: str = field(default="")
     agent_detail: Optional[str] = None  # e.g. OpenCode's agent and model
     live: Optional[dict] = None     # from cctop when running now; never cached
+    created: float = 0.0            # when the session began, if known
 
     @property
     def display(self) -> str:

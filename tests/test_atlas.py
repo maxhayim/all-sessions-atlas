@@ -74,6 +74,25 @@ class AtlasTest(unittest.TestCase):
         info = self.run_cli("--info", "claude", s["session_id"], s["path"], env=env)
         self.assertIn("211,005 used / 788,995 left of 1,000,000 (extended context)", info)
 
+    def test_rename_claude_from_outside_the_session(self):
+        root = self.tmp / "rename-case"
+        sid = "55555555-eeee-4eee-8eee-555555555555"
+        path = root / "-tmp-y" / f"{sid}.jsonl"
+        fixtures._jsonl(path, [
+            {"type": "user", "cwd": "/tmp/y", "message": {"role": "user", "content": "first prompt"}},
+            {"type": "assistant", "message": {"role": "assistant", "content": "ok"}},
+        ])
+        path.write_text(path.read_text().rstrip("\n"))   # no final newline: must not glue lines
+        env = dict(self.env, ATLAS_CLAUDE_DIR=str(root), ATLAS_CACHE_DIR=str(root / "cache"))
+        self.assertEqual(json.loads(self.run_cli("--agent=claude", "--json", env=env))[0]["name"], None)
+        self.run_cli("--rename", "claude", sid, "Payments rework", str(path), env=env)
+        s = json.loads(self.run_cli("--agent=claude", "--json", env=env))[0]
+        self.assertEqual(s["name"], "Payments rework")
+        lines = path.read_text().splitlines()
+        self.assertEqual([json.loads(l)["type"] for l in lines[-2:]], ["custom-title", "agent-name"])
+        self.assertEqual(len(lines), 4)   # every original line intact, two added
+        self.assertEqual(s["messages"], 2)
+
     def test_claude_preview_flattens_lines(self):
         s = self.sessions()["22222222-bbbb-4bbb-8bbb-222222222222"]
         self.assertEqual(s["preview"], "Write the docs")
@@ -174,7 +193,7 @@ class AtlasTest(unittest.TestCase):
         root = self.tmp / "cache-case"
         env = dict(os.environ, **fixtures.build(root))
         first = self.run_cli("--json", env=env)
-        self.assertTrue((root / "cache" / "index-v2.json").is_file())
+        self.assertTrue((root / "cache" / "index-v3.json").is_file())
         self.assertEqual(first, self.run_cli("--json", env=env))
         path = next(Path(s["path"]) for s in json.loads(first) if s["name"] == "login fix")
         with path.open("a") as f:
@@ -257,16 +276,19 @@ class AtlasTest(unittest.TestCase):
 
     def test_launcher_runs_each_agent_the_right_way(self):
         fake, log = self.fake_agents()
-        env = {"PATH": f"{fake}:/usr/bin:/bin"}
+        state = self.tmp / "launcher-state"
+        env = {"PATH": f"{fake}:/usr/bin:/bin", "ATLAS_STATE_DIR": str(state)}
         prompt = self.tmp / "prompt.txt"
         cases = [
             (["claude", str(self.tmp), "sid1", "", ""], "claude|{}|[--resume][sid1]"),
             (["codex", str(self.tmp), "sid2", "", ""], "codex|{}|[resume][sid2]"),
             (["opencode", str(self.tmp), "sid3", "", ""], "opencode|{}|[--session][sid3]"),
-            (["claude", "", "", "", "my name"], "claude|{}|[/rename my name]"),
+            (["claude", "", "", "", "my name"], "claude|{}|[--name][my name]"),
             (["codex", str(self.tmp), "", "PROMPT", ""], "codex|{}|[carry this over]"),
             (["opencode", str(self.tmp), "", "PROMPT", ""], "opencode|{}|[--prompt][carry this over]"),
             (["claude", str(self.tmp), "", "PROMPT", ""], "claude|{}|[carry this over]"),
+            (["claude", str(self.tmp), "", "PROMPT", "handed over"], "claude|{}|[--name][handed over][carry this over]"),
+            (["codex", str(self.tmp), "", "", "codex name"], "codex|{}|[]"),
         ]
         for args, expected in cases:
             if "PROMPT" in args:
@@ -280,10 +302,56 @@ class AtlasTest(unittest.TestCase):
                 return text.replace("/private/var/", "/var/")
             self.assertEqual(norm(log.read_text().splitlines()[-1]), norm(expected.format(self.tmp)))
             self.assertFalse(prompt.exists(), "prompt file must be deleted after use")
+        # Codex can't take a name itself: Atlas noted it for the session it starts.
+        pending = json.loads((state / "names.json").read_text())["pending"]
+        self.assertEqual([(p["agent"], p["name"]) for p in pending], [("codex", "codex name")])
 
     def test_launcher_rejects_bad_calls(self):
         self.assertEqual(self.run_browser("--run", "claude").returncode, 2)
         self.assertEqual(self.run_browser("--run", "nope", "", "", "", "").returncode, 2)
+
+    # --- names given in Atlas ---------------------------------------------
+
+    def test_new_session_gets_the_name_given_before_it_started(self):
+        import time
+        root = self.tmp / "naming"
+        codex_home = root / "codex"
+        day = codex_home / "sessions" / "2026" / "12" / "23"
+        day.mkdir(parents=True, exist_ok=True)
+        work, other = root / "work", root / "other"
+        work.mkdir(exist_ok=True)
+        other.mkdir(exist_ok=True)
+        env = dict(self.env, ATLAS_CODEX_DIR=str(codex_home), ATLAS_STATE_DIR=str(root / "state"),
+                   ATLAS_CACHE_DIR=str(root / "cache"))
+
+        def rollout(sid, cwd):
+            stamp = time.strftime("%Y-%m-%dT%H-%M-%S")
+            (day / f"rollout-{stamp}-{sid}.jsonl").write_text("\n".join(json.dumps(r) for r in [
+                {"type": "session_meta", "payload": {"id": sid, "cwd": str(cwd)}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                      "content": [{"type": "input_text", "text": "hi"}]}},
+            ]) + "\n")
+
+        old = "019b0000-0000-7000-8000-000000000001"
+        rollout(old, work)                       # began before the name was given
+        time.sleep(6)
+        self.run_cli("--name-new", "codex", str(work), "Billing fix", env=env)
+        new = "019b0000-0000-7000-8000-000000000002"
+        elsewhere = "019b0000-0000-7000-8000-000000000003"
+        rollout(elsewhere, other)                # another folder: not this one
+        rollout(new, work)
+
+        got = {s["session_id"]: s for s in json.loads(self.run_cli("--json", "--agent=codex", env=env))}
+        self.assertEqual(got[new]["name"], "Billing fix")
+        self.assertNotEqual(got[old].get("name"), "Billing fix")
+        self.assertNotEqual(got[elsewhere].get("name"), "Billing fix")
+        state = json.loads((root / "state" / "names.json").read_text())
+        self.assertEqual(state["pending"], [])  # claimed, so no longer pending
+
+        self.run_cli("--rename", "codex", old, "Earlier try", env=env)
+        got = {s["session_id"]: s for s in json.loads(self.run_cli("--json", "--agent=codex", env=env))}
+        self.assertEqual(got[old]["name"], "Earlier try")
+        self.assertEqual(got[new]["name"], "Billing fix")
 
     # --- project grouping --------------------------------------------------
 

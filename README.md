@@ -77,7 +77,7 @@ Gemini CLI, GitHub Copilot CLI and others are planned. Each agent is one small a
 - Live status (working, waiting, idle) for running sessions, from [cctop](https://github.com/st0012/cctop) if you have it
 - Context usage in each session's info, for example `72,000 used / 128,000 left of 200,000` (Claude sessions past 200K count against the 1M extended window)
 - Groups sessions by the project's **git remote name**, not its folder name, so a checkout in a folder called `Repo/` still shows its GitHub name
-- Picking a session shows its agent, last activity, folder, context usage and a conversation preview, with **Open**, **Rename** (Claude Code) and **Delete**
+- Picking a session shows its agent, last activity, folder, context usage and a conversation preview, with **Open**, **Rename** and **Delete**
 - **Continue in…** hands a session over to another agent: a new session there, in the same folder, primed with the recent conversation
 - **Tabs**: every session you open gets its own tab in one window; F1 or a click on a tab switches between them and the list
 - **Agents installed**: a line under the logo names every agent program on your Mac; **◎ Agents Installed** shows each one's version and the agents set up inside it (Claude Code custom subagents from `~/.claude/agents` and plugins; OpenCode's Build, Plan and custom agents). Gemini CLI, Copilot CLI, Cursor Agent, Aider, Goose, Amp and others are named if installed, even before their sessions can be listed
@@ -171,6 +171,7 @@ Inside Claude Code: `/atlas`, `/atlas codex` or `/atlas --sort-by=date`.
 | `ATLAS_CLAUDE_DIR` | Claude Code projects folder (default `~/.claude/projects`) |
 | `ATLAS_CODEX_DIR` | Codex home (default `$CODEX_HOME` or `~/.codex`); also passed to `codex` as `CODEX_HOME` |
 | `ATLAS_OPENCODE_DB` | OpenCode database (default `$XDG_DATA_HOME/opencode/opencode.db`) |
+| `ATLAS_STATE_DIR` | Where Atlas keeps the names it gives Codex and OpenCode sessions (default `~/.local/state/all-sessions-atlas`) |
 | `ATLAS_CLAUDE_HOME` | Claude Code settings folder, for custom subagents (default `~/.claude`) |
 | `ATLAS_CCTOP_DIR` | cctop data folder for live status (default `~/.cctop`) |
 | `ATLAS_NO_CACHE=1` | Turn off the summary cache |
@@ -184,14 +185,15 @@ Each agent has an adapter that turns its storage into the same session record: i
 
 | Agent | Open | Rename | Delete |
 |---|---|---|---|
-| Claude Code | `claude --resume <id>` | `claude --resume <id> "/rename …"` | removes the transcript file |
+| Claude Code | `claude --resume <id>` | adds the name records `/rename` writes to its transcript, without opening it | removes the transcript file |
 | Codex | `codex resume <id>` | — | `codex delete <id>` |
 | OpenCode | `opencode --session <id>` | — | `opencode session delete <id>` |
 
 <h2>Known Limitations</h2>
 
 - **OpenCode** support is checked against one real session from OpenCode 2.5.1. Older releases that stored sessions as JSON files are not read. The desktop app and the CLI share one database, so both are covered.
-- **Rename** is offered for Claude Code only. Codex and OpenCode have no rename command.
+- **Every new session must be named.** Start New Session and Continue in… ask for a name before the agent starts; Enter with no name asks again, Esc cancels. Claude Code gets it with `claude --name`. Codex and OpenCode have no way to name a session, so Atlas keeps the name (in `~/.local/state/all-sessions-atlas/names.json`, or `ATLAS_STATE_DIR`) and gives it to the session that agent creates in that folder next.
+- **Rename** works for every agent from the list, without opening the session. Names Atlas keeps for Codex and OpenCode show in Atlas only, not in those agents' own pickers.
 - Archived Codex sessions and OpenCode child sessions are left out, as the agents' own pickers do.
 - Claude Code's context figure assumes the 200K standard window; extended-context sessions can hold more.
 - Cloud Sessions and the Homebrew formula from Claude Code Sessions Viewer are not carried over yet. Running sessions come from cctop instead of `claude agents`.

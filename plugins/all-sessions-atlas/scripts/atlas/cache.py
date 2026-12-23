@@ -17,7 +17,7 @@ from typing import Callable, Dict, Optional
 
 from .core import Session
 
-VERSION = 2  # bump when Session fields or their meaning change
+VERSION = 3  # bump when Session fields or their meaning change
 _entries: Optional[Dict[str, dict]] = None
 _dirty = False
 
